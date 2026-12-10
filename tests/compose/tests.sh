@@ -39,10 +39,16 @@ sign() {
     php -r 'echo rtrim(strtr(base64_encode(hash_hmac("sha256", hex2bin(getenv("IMGPROXY_SALT")) . $argv[1], hex2bin(getenv("IMGPROXY_KEY")), true)), "+/", "-_"), "=");' "$1"
 }
 
+# Ready only once Varnish answers with a 2xx from the origin (-f fails on 5xx, e.g. origin still starting).
+ready=
 for _ in $(seq 30); do
-    curl -s -o /dev/null "$V/sample-page/" && break
+    curl -sf -o /dev/null "$V/sample-page/" && ready=1 && break
     sleep 1
 done
+if [ -z "$ready" ]; then
+    echo "FAIL  stack not ready after 30s"
+    exit 1
+fi
 
 echo "== Pages"
 get / -H "X-Debug: 1"
