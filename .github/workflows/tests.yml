@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        varnish: ["6.0", "7.6", "9.0.4", "9.1.0"]
+        varnish: ["6.0", "7.6", "8.0", "9.0.4", "9.1.0"]
         suite: [vtc, compose]
     steps:
       - uses: actions/checkout@v4
