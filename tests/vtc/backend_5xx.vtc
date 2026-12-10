@@ -1,0 +1,32 @@
+varnishtest "vcl_backend_response: a WordPress 500 (wp_die() with nocache_headers()) is never cached"
+
+# Requested twice, so it must reach the backend twice.
+server s1 {
+    rxreq
+    expect req.url == "/error"
+    txresp -status 500 -hdr "Cache-Control: no-cache, must-revalidate, max-age=0, no-store, private" -body "error-1"
+
+    rxreq
+    expect req.url == "/error"
+    txresp -status 500 -hdr "Cache-Control: no-cache, must-revalidate, max-age=0, no-store, private" -body "error-2"
+} -start
+
+shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s1_addr} ${s1_port} disabled }
+
+varnish v1 -arg "-p vcl_path=${tmpdir}:${testdir}/../.." -vcl {
+    vcl 4.1;
+    include "default.vcl";
+} -start
+
+client c1 {
+    txreq -url "/error" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.status == 500
+    # max-age=0 in nocache_headers(): uncacheable through the zero-TTL rule.
+    expect resp.http.X-Cacheable == "NO:TTL0"
+
+    txreq -url "/error" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cache == "MISS"
+    expect resp.body == "error-2"
+} -run

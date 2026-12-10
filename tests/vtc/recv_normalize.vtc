@@ -1,0 +1,76 @@
+varnishtest "vcl_recv: URL, Host, Accept-Encoding and X-Forwarded-For normalization"
+
+server s1 {
+    # Tracking params stripped, query string sorted.
+    rxreq
+    expect req.url == "/?a=1&b=2"
+    txresp -hdr "Cache-Control: max-age=300" -body "query"
+
+    rxreq
+    expect req.url == "/post"
+    txresp -hdr "Cache-Control: max-age=300" -body "post"
+
+    rxreq
+    expect req.url == "/host"
+    expect req.http.host == "example.com"
+    txresp -hdr "Cache-Control: max-age=300" -body "host"
+
+    # br and gzip are two cache variants.
+    rxreq
+    expect req.url == "/ae"
+    txresp -hdr "Cache-Control: max-age=300" -body "ae-br"
+
+    rxreq
+    expect req.url == "/ae"
+    txresp -hdr "Cache-Control: max-age=300" -body "ae-gzip"
+
+    rxreq
+    expect req.url == "/xff"
+    expect req.http.X-Forwarded-For == "198.51.100.1"
+    txresp -hdr "Cache-Control: max-age=300"
+} -start
+
+shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s1_addr} ${s1_port} disabled }
+
+varnish v1 -arg "-p vcl_path=${tmpdir}:${testdir}/../.." -vcl {
+    vcl 4.1;
+    include "default.vcl";
+} -start
+
+client c1 {
+    txreq -url "/?utm_source=news&b=2&a=1"
+    rxresp
+    expect resp.body == "query"
+
+    txreq -url "/?b=2&fbclid=xyz&a=1&gclid=abc" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cache == "HIT"
+
+    txreq -url "/post?replytocom=12"
+    rxresp
+    expect resp.body == "post"
+
+    txreq -url "/host" -hdr "Host: example.com:8080"
+    rxresp
+
+    txreq -url "/host" -hdr "Host: example.com" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cache == "HIT"
+
+    txreq -url "/ae" -hdr "Accept-Encoding: gzip, deflate, br"
+    rxresp
+    expect resp.body == "ae-br"
+
+    txreq -url "/ae" -hdr "Accept-Encoding: br" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cache == "HIT"
+
+    txreq -url "/ae" -hdr "Accept-Encoding: gzip, deflate"
+    rxresp
+    expect resp.body == "ae-gzip"
+
+    # Only the first (client) IP is kept.
+    txreq -url "/xff" -hdr "X-Forwarded-For: 198.51.100.1, 203.0.113.5"
+    rxresp
+    expect resp.status == 200
+} -run

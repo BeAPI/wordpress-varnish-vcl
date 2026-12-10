@@ -1,0 +1,94 @@
+varnishtest "PURGE: ACL, single URL (robots.txt included), regex and all"
+
+server s1 {
+    rxreq
+    expect req.url == "/robots.txt"
+    txresp -body "robots-v1"
+    rxreq
+    expect req.url == "/robots.txt"
+    txresp -body "robots-v2"
+
+    rxreq
+    expect req.url == "/blog/1"
+    txresp -hdr "Cache-Control: max-age=300" -body "blog1-v1"
+    rxreq
+    expect req.url == "/blog/2"
+    txresp -hdr "Cache-Control: max-age=300" -body "blog2-v1"
+    rxreq
+    expect req.url == "/other"
+    txresp -hdr "Cache-Control: max-age=300" -body "other-v1"
+
+    rxreq
+    expect req.url == "/blog/1"
+    txresp -hdr "Cache-Control: max-age=300" -body "blog1-v2"
+    rxreq
+    expect req.url == "/blog/2"
+    txresp -hdr "Cache-Control: max-age=300" -body "blog2-v2"
+
+    rxreq
+    expect req.url == "/other"
+    txresp -hdr "Cache-Control: max-age=300" -body "other-v2"
+} -start
+
+shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s1_addr} ${s1_port} disabled }
+
+varnish v1 -arg "-p vcl_path=${tmpdir}:${testdir}/../.." -vcl {
+    vcl 4.1;
+    include "default.vcl";
+} -start
+
+client c1 {
+    txreq -url "/robots.txt" -hdr "Host: example.com"
+    rxresp
+    expect resp.body == "robots-v1"
+
+    # Client outside purge_acl.
+    txreq -req PURGE -url "/robots.txt" -hdr "Host: example.com" -hdr "X-Forwarded-For: 203.0.113.10"
+    rxresp
+    expect resp.status == 405
+    txreq -url "/robots.txt" -hdr "Host: example.com"
+    rxresp
+    expect resp.body == "robots-v1"
+
+    # Purging another host leaves this one untouched.
+    txreq -req PURGE -url "/robots.txt" -hdr "Host: other.example.com"
+    rxresp
+    expect resp.status == 200
+    txreq -url "/robots.txt" -hdr "Host: example.com"
+    rxresp
+    expect resp.body == "robots-v1"
+
+    txreq -req PURGE -url "/robots.txt" -hdr "Host: example.com"
+    rxresp
+    expect resp.status == 200
+    txreq -url "/robots.txt" -hdr "Host: example.com"
+    rxresp
+    expect resp.body == "robots-v2"
+
+    txreq -url "/blog/1" -hdr "Host: example.com"
+    rxresp
+    txreq -url "/blog/2" -hdr "Host: example.com"
+    rxresp
+    txreq -url "/other" -hdr "Host: example.com"
+    rxresp
+
+    txreq -req PURGE -url "/blog/" -hdr "Host: example.com" -hdr "X-Purge-Method: regex"
+    rxresp
+    expect resp.status == 200
+    txreq -url "/blog/1" -hdr "Host: example.com"
+    rxresp
+    expect resp.body == "blog1-v2"
+    txreq -url "/blog/2" -hdr "Host: example.com"
+    rxresp
+    expect resp.body == "blog2-v2"
+    txreq -url "/other" -hdr "Host: example.com"
+    rxresp
+    expect resp.body == "other-v1"
+
+    txreq -req PURGE -url "/" -hdr "Host: example.com" -hdr "X-Purge-Method: all"
+    rxresp
+    expect resp.reason == "Purged all caches"
+    txreq -url "/other" -hdr "Host: example.com"
+    rxresp
+    expect resp.body == "other-v2"
+} -run

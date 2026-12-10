@@ -1,0 +1,56 @@
+varnishtest "imgproxy unsigned module: routing and URL rewrite (README table)"
+
+server s1 {
+    rxreq
+    expect req.url == "/content/uploads/2025/10/document.pdf"
+    txresp -body "pdf"
+} -start
+
+server s2 {
+    rxreq
+    expect req.url == "/insecure/plain/local:///content/uploads/2025/10/photo.jpg"
+    expect req.http.Accept == "image/avif"
+    txresp -body "single"
+
+    rxreq
+    expect req.url == "/insecure/rs:fill:500:500/plain/local:///content/uploads/2025/10/photo.jpg"
+    txresp -body "single-params"
+
+    rxreq
+    expect req.url == "/insecure/plain/local:///content/uploads/sites/2/2025/10/photo.jpg"
+    txresp -body "multisite"
+
+    rxreq
+    expect req.url == "/insecure/rs:fit:300:0/q:80/plain/local:///app/uploads/sites/3/2024/01/photo.png"
+    txresp -body "multisite-params"
+} -start
+
+shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s1_addr} ${s1_port} unsigned ${s2_addr} ${s2_port} }
+
+varnish v1 -arg "-p vcl_path=${tmpdir}:${testdir}/../.." -vcl {
+    vcl 4.1;
+    include "default.vcl";
+} -start
+
+client c1 {
+    txreq -url "/content/uploads/2025/10/photo.jpg" -hdr "Accept: image/avif,*/*"
+    rxresp
+    expect resp.body == "single"
+
+    txreq -url "/rs:fill:500:500/content/uploads/2025/10/photo.jpg"
+    rxresp
+    expect resp.body == "single-params"
+
+    txreq -url "/content/uploads/sites/2/2025/10/photo.jpg"
+    rxresp
+    expect resp.body == "multisite"
+
+    txreq -url "/rs:fit:300:0/q:80/app/uploads/sites/3/2024/01/photo.png"
+    rxresp
+    expect resp.body == "multisite-params"
+
+    # Not an image: default backend.
+    txreq -url "/content/uploads/2025/10/document.pdf"
+    rxresp
+    expect resp.body == "pdf"
+} -run

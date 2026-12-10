@@ -1,0 +1,60 @@
+varnishtest "Static files: cookie and query string stripped, shared across hosts, robots.txt per host"
+
+server s1 {
+    # imgproxy disabled: uploads stay on the default backend.
+    rxreq
+    expect req.url == "/app/uploads/2025/10/photo.jpg"
+    expect req.http.Cookie == <undef>
+    txresp -hdr "Set-Cookie: tracker=1" -body "photo"
+
+    rxreq
+    expect req.url == "/robots.txt"
+    expect req.http.host == "a.example.com"
+    txresp -body "robots-a"
+
+    rxreq
+    expect req.url == "/robots.txt"
+    expect req.http.host == "b.example.com"
+    txresp -body "robots-b"
+
+    rxreq
+    expect req.url == "/style.css"
+    txresp -hdr "Cache-Control: no-cache"
+    rxreq
+    expect req.url == "/style.css"
+    txresp -hdr "Cache-Control: no-cache"
+} -start
+
+shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s1_addr} ${s1_port} disabled }
+
+varnish v1 -arg "-p vcl_path=${tmpdir}:${testdir}/../.." -vcl {
+    vcl 4.1;
+    include "default.vcl";
+} -start
+
+client c1 {
+    txreq -url "/app/uploads/2025/10/photo.jpg?ver=6.4" -hdr "Host: a.example.com" -hdr "Cookie: wordpress_logged_in_abc=1" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cacheable == "YES:Forced"
+    expect resp.http.Set-Cookie == <undef>
+
+    # Same path on another host: same cache entry (multisite shared uploads).
+    txreq -url "/app/uploads/2025/10/photo.jpg" -hdr "Host: b.example.com" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cache == "HIT"
+    expect resp.body == "photo"
+
+    txreq -url "/robots.txt" -hdr "Host: a.example.com"
+    rxresp
+    expect resp.body == "robots-a"
+
+    txreq -url "/robots.txt" -hdr "Host: b.example.com"
+    rxresp
+    expect resp.body == "robots-b"
+
+    txreq -url "/style.css" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cacheable == "NO:Cache-Control"
+    txreq -url "/style.css"
+    rxresp
+} -run
