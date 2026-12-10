@@ -1,0 +1,44 @@
+varnishtest "vcl_recv: WebSocket upgrades and unknown methods are piped"
+
+# A piped request gets its own backend connection, closed afterwards.
+server s1 -repeat 2 {
+    rxreq
+    expect req.url == "/ws"
+    expect req.http.Upgrade == "websocket"
+    txresp -status 101 -hdr "Upgrade: websocket" -hdr "Connection: Upgrade"
+} -start
+
+server s2 {
+    rxreq
+    expect req.method == "FOO"
+    txresp -body "foo"
+} -start
+
+shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s1_addr} ${s1_port} disabled }
+
+varnish v1 -arg "-p vcl_path=${tmpdir}:${testdir}/../.." -vcl {
+    vcl 4.1;
+    include "default.vcl";
+} -start
+
+client c1 {
+    txreq -url "/ws" -hdr "Upgrade: websocket" -hdr "Connection: Upgrade"
+    rxresp
+    expect resp.status == 101
+} -run
+
+# Still piped (not cached): a second upgrade reaches the backend again.
+client c1 -run
+
+shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s2_addr} ${s2_port} disabled }
+
+varnish v1 -vcl {
+    vcl 4.1;
+    include "default.vcl";
+}
+
+client c2 {
+    txreq -req FOO -url "/"
+    rxresp
+    expect resp.body == "foo"
+} -run

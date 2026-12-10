@@ -1,0 +1,59 @@
+varnishtest "imgproxy signed module: routing, URL rewrite and Accept normalization"
+
+# Default backend: only non-upload requests must reach it.
+server s1 {
+    # 42 characters: not a signature, so not routed to imgproxy.
+    rxreq
+    expect req.url == "/CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC/app/uploads/2025/10/photo.jpg"
+    txresp -body "bad-signature"
+
+    rxreq
+    expect req.url == "/wp-content/themes/foo/logo.png"
+    txresp -body "theme"
+} -start
+
+# imgproxy backend: receives the rewritten URLs.
+server s2 {
+    rxreq
+    expect req.url == "/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/rs:fill:500:500/plain/local:///app/uploads/2025/10/photo.jpg"
+    expect req.http.Accept == "image/avif,image/webp"
+    txresp -body "signed"
+
+    rxreq
+    expect req.url == "/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB/plain/local:///app/uploads/sites/2/2025/10/photo.jpg"
+    expect req.http.Accept == <undef>
+    txresp -body "signed-multisite"
+
+    rxreq
+    expect req.url == "/varnish-plain/plain/local:///app/uploads/2025/10/photo.jpg"
+    txresp -body "plain"
+} -start
+
+shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s1_addr} ${s1_port} signed ${s2_addr} ${s2_port} }
+
+varnish v1 -arg "-p vcl_path=${tmpdir}:${testdir}/../.." -vcl {
+    vcl 4.1;
+    include "default.vcl";
+} -start
+
+client c1 {
+    txreq -url "/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/rs:fill:500:500/app/uploads/2025/10/photo.jpg" -hdr "Accept: image/webp,image/avif,image/*,*/*;q=0.8"
+    rxresp
+    expect resp.body == "signed"
+
+    txreq -url "/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB/app/uploads/sites/2/2025/10/photo.jpg" -hdr "Accept: */*"
+    rxresp
+    expect resp.body == "signed-multisite"
+
+    txreq -url "/app/uploads/2025/10/photo.jpg"
+    rxresp
+    expect resp.body == "plain"
+
+    txreq -url "/CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC/app/uploads/2025/10/photo.jpg"
+    rxresp
+    expect resp.body == "bad-signature"
+
+    txreq -url "/wp-content/themes/foo/logo.png"
+    rxresp
+    expect resp.body == "theme"
+} -run
