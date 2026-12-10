@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tracking parameter stripping (UTM, fbclid, gclid, etc.)
 - Grace period and 500/404 caching behavior
 - **imgproxy integration**: Dedicated backend and URL rewriting for WordPress upload images via imgproxy (supports processing params like `rs:fill:...`)
+- **imgproxy signed URLs**: Optional `vcl/includes/imageproxy.signed.vcl` for imgproxy running with `IMGPROXY_KEY` / `IMGPROXY_SALT` (beapi-auto-imgproxy >= 1.1.0); plain upload URLs use the trusted `varnish-plain` signature
+- **imgproxy Accept normalization**: Requests routed to imgproxy keep only `image/jxl`, `image/avif` and `image/webp` in `Accept`, so browsers share the same `Vary: Accept` cache variants
 - README, CHANGELOG, and GPL v2 license
 
 ### Changed

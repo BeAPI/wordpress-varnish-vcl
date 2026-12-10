@@ -2,6 +2,20 @@ sub imageproxy_recv {
     # Route WordPress uploads to imgproxy backend.
     if (req.url ~ "^/(.*)?((content|app)/uploads/(sites/)?[0-9]+/.+)\.(jpg|jpeg|png|webp|gif|avif|tiff|tif|bmp|ico|heic|heif|svg)(\?.*)?$") {
         set req.backend_hint = imgproxy;
+
+        # imgproxy varies on Accept (IMGPROXY_AUTO_*) and only reads the formats below: keep those, in a fixed
+        # order, so every browser shares the same cache variants. A new format is one more line.
+        # shortcut: substring match, ignores q=0 (no browser sends it for images), parse q-values if one does.
+        set req.http.X-Imgproxy-Accept = "";
+        if (req.http.Accept ~ "image/jxl") { set req.http.X-Imgproxy-Accept = req.http.X-Imgproxy-Accept + ",image/jxl"; }
+        if (req.http.Accept ~ "image/avif") { set req.http.X-Imgproxy-Accept = req.http.X-Imgproxy-Accept + ",image/avif"; }
+        if (req.http.Accept ~ "image/webp") { set req.http.X-Imgproxy-Accept = req.http.X-Imgproxy-Accept + ",image/webp"; }
+        if (req.http.X-Imgproxy-Accept == "") {
+            unset req.http.Accept;
+        } else {
+            set req.http.Accept = regsub(req.http.X-Imgproxy-Accept, "^,", "");
+        }
+        unset req.http.X-Imgproxy-Accept;
     }
 }
 

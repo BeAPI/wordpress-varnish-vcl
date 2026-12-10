@@ -8,7 +8,11 @@
 #
 # Imageproxy module toggle:
 # - default: disabled (no-op subs; no imgproxy backend)
-# - enable: comment disabled include, uncomment backend + logic includes
+# - enable: comment disabled include, uncomment backend + ONE logic include:
+#   - imageproxy.vcl: unsigned urls (/insecure/...), imgproxy without key/salt
+#   - imageproxy.signed.vcl: signed urls (beapi-auto-imgproxy >= 1.1.0), imgproxy with IMGPROXY_KEY/IMGPROXY_SALT
+#     and IMGPROXY_TRUSTED_SIGNATURES=varnish-plain
 include "vcl/includes/imageproxy.disabled.vcl";
 # include "config/imageproxy-backend.vcl";
 # include "vcl/includes/imageproxy.vcl";
+# include "vcl/includes/imageproxy.signed.vcl";
