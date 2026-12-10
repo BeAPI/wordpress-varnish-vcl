@@ -13,7 +13,7 @@ Varnish Cache VCL configuration optimized for WordPress and WooCommerce. The mai
 - **Grace & TTL**: Configurable grace period, 500/404 handling, and Cache-Control respect
 - **Accept-Encoding normalization**: Reduces cache fragmentation (br > gzip > none)
 - **Backend health checks**: Automatic probe to detect backend failures
-- **imgproxy** (opt-in): Dedicated backend for WordPress upload images — URLs automatically rewritten to imgproxy format (supports processing params)
+- **imgproxy** (opt-in): Dedicated backend for WordPress upload images — URLs automatically rewritten to imgproxy format (supports processing params, unsigned or signed URLs)
 - **Security**: HTTPOXY mitigation, debug headers only exposed with `X-Debug` request header
 
 ## Requirements
@@ -34,7 +34,8 @@ Varnish Cache VCL configuration optimized for WordPress and WooCommerce. The mai
 ├── vcl/
 │   └── includes/
 │       ├── imageproxy.disabled.vcl
-│       └── imageproxy.vcl         # imgproxy routing & URL rewrite logic (not host config)
+│       ├── imageproxy.vcl         # imgproxy routing & URL rewrite logic, unsigned urls (not host config)
+│       └── imageproxy.signed.vcl  # same, for signed urls (imgproxy with key/salt)
 ├── CHANGELOG.md
 ├── README.md
 └── LICENSE
@@ -79,8 +80,11 @@ To enable:
 
 1. In `config/imageproxy-loader.vcl`, switch the includes:
    - comment `include "vcl/includes/imageproxy.disabled.vcl";`
-   - uncomment `include "config/imageproxy-backend.vcl";` and `include "vcl/includes/imageproxy.vcl";`
+   - uncomment `include "config/imageproxy-backend.vcl";` and **one** logic include:
+     - `include "vcl/includes/imageproxy.vcl";` for unsigned URLs (imgproxy without `IMGPROXY_KEY` / `IMGPROXY_SALT`)
+     - `include "vcl/includes/imageproxy.signed.vcl";` for signed URLs (see [Signed URLs](#signed-urls))
 2. In `config/imageproxy-backend.vcl`, adjust `.host` and `.port` in `backend imgproxy` to match your imgproxy instance.
+3. Configure the imgproxy service as described in [imgproxy service configuration](#imgproxy-service-configuration).
 
 This way, you only touch files under `config/` (not `default.vcl`).
 
@@ -93,6 +97,42 @@ URL rewriting handles both single-site and multisite WordPress installs, with or
 | `/content/uploads/2025/10/photo.jpg` | `/insecure/plain/local:///content/uploads/2025/10/photo.jpg` |
 | `/rs:fill:500:500/content/uploads/2025/10/photo.jpg` | `/insecure/rs:fill:500:500/plain/local:///content/uploads/2025/10/photo.jpg` |
 | `/content/uploads/sites/2/2025/10/photo.jpg` | `/insecure/plain/local:///content/uploads/sites/2/2025/10/photo.jpg` |
+
+### Signed URLs
+
+Use `vcl/includes/imageproxy.signed.vcl` when imgproxy runs with `IMGPROXY_KEY` / `IMGPROXY_SALT` and WordPress signs its URLs ([beapi-auto-imgproxy](https://github.com/BeAPI/beapi-auto-imgproxy) >= 1.1.0 with `IMG_PROXY_KEY` / `IMG_PROXY_SALT`). imgproxy then rejects `/insecure/...` URLs, so the unsigned module cannot be used.
+
+imgproxy must also trust the fixed signature Varnish uses for plain upload URLs (`IMGPROXY_TRUSTED_SIGNATURES=varnish-plain`, see [imgproxy service configuration](#imgproxy-service-configuration)).
+
+- Same routing and rewriting as the unsigned module, with the signature (43 URL-safe base64 characters) as first segment instead of `insecure`.
+- Plain upload URLs (no signature, no option) also go to imgproxy, with the `varnish-plain` signature: same AVIF/WebP conversion as the unsigned module.
+- `varnish-plain` is not 43 characters long: a browser sending `/varnish-plain/{options}/...` is not routed to imgproxy.
+- The rewrite keeps the URL as encoded by the browser, as covered by the signature.
+- A wrong signature gets a `403` from imgproxy.
+
+| Incoming URL | Rewritten URL sent to imgproxy |
+|---|---|
+| `/{signature}/app/uploads/2025/10/photo.jpg` | `/{signature}/plain/local:///app/uploads/2025/10/photo.jpg` |
+| `/{signature}/rs:fill:500:500/app/uploads/2025/10/photo.jpg` | `/{signature}/rs:fill:500:500/plain/local:///app/uploads/2025/10/photo.jpg` |
+| `/{signature}/app/uploads/sites/2/2025/10/photo.jpg` | `/{signature}/plain/local:///app/uploads/sites/2/2025/10/photo.jpg` |
+| `/app/uploads/2025/10/photo.jpg` | `/varnish-plain/plain/local:///app/uploads/2025/10/photo.jpg` |
+
+### imgproxy service configuration
+
+The VCL only rewrites URLs: the imgproxy service must match it.
+
+| Variable | Value | Module |
+|---|---|---|
+| `IMGPROXY_ALLOWED_SOURCES` | `local://` | both |
+| `IMGPROXY_LOCAL_FILESYSTEM_ROOT` | directory holding `app/uploads/` (or `content/uploads/`), e.g. `/images/` | both |
+| `IMGPROXY_AUTO_WEBP` / `IMGPROXY_AUTO_AVIF` | `true` to convert images per `Accept` | both |
+| `IMGPROXY_KEY` / `IMGPROXY_SALT` | same hex pair as WordPress (`IMG_PROXY_KEY` / `IMG_PROXY_SALT`) | signed only |
+| `IMGPROXY_TRUSTED_SIGNATURES` | `varnish-plain` | signed only |
+
+- **imgproxy must listen on localhost only** (e.g. `127.0.0.1:8083:8080` in Docker Compose), reached by Varnish and never exposed publicly. The `varnish-plain` signature is public: anyone who reaches imgproxy directly can use it with any processing option, which bypasses the URL signing.
+- Mount the uploads read-only so that `local://` paths match the URL: the file behind `/app/uploads/2025/10/photo.jpg` must be `${IMGPROXY_LOCAL_FILESYSTEM_ROOT}app/uploads/2025/10/photo.jpg` (e.g. mount `web/app/uploads/` on `/images/app/uploads/`).
+- With `IMGPROXY_AUTO_WEBP` / `IMGPROXY_AUTO_AVIF` / `IMGPROXY_AUTO_JXL`, imgproxy answers with `Vary: Accept`. For requests routed to imgproxy, the modules keep only `image/jxl`, `image/avif` and `image/webp` in `Accept`, in this order, so that every browser shares the same cache variants instead of one per `Accept` string. Without `IMGPROXY_AUTO_JXL`, browsers that accept JPEG XL get their own variant of the same image.
+- Without option, imgproxy still re-encodes the image (default quality, metadata stripped, AVIF/WebP per `Accept`). Default options for every URL, `varnish-plain` included, go in imgproxy's `default` preset (`IMGPROXY_PRESETS`), not in the VCL.
 
 ## Cache key (hash)
 
