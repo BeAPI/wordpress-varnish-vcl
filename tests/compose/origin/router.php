@@ -43,9 +43,11 @@ switch ( $path ) {
 		echo "cookie-page {$hit}";
 		break;
 
-	// Fatal error: WordPress sends a 500 without Cache-Control.
+	// Fatal error: wp_die() sends a 500 with nocache_headers().
 	case '/error/':
 		http_response_code( 500 );
+		header( 'Cache-Control: no-cache, must-revalidate, max-age=0, no-store, private' );
+		header( 'Expires: Wed, 11 Jan 1984 05:00:00 GMT' );
 		echo "error {$hit}";
 		break;
 

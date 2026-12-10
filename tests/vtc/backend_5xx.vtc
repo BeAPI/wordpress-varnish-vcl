@@ -1,9 +1,14 @@
-varnishtest "vcl_backend_response: 5xx without Cache-Control is cached briefly (1m), not for the forced 1h"
+varnishtest "vcl_backend_response: a WordPress 500 (wp_die() with nocache_headers()) is never cached"
 
+# Requested twice, so it must reach the backend twice.
 server s1 {
     rxreq
     expect req.url == "/error"
-    txresp -status 500 -body "error"
+    txresp -status 500 -hdr "Cache-Control: no-cache, must-revalidate, max-age=0, no-store, private" -body "error-1"
+
+    rxreq
+    expect req.url == "/error"
+    txresp -status 500 -hdr "Cache-Control: no-cache, must-revalidate, max-age=0, no-store, private" -body "error-2"
 } -start
 
 shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s1_addr} ${s1_port} disabled }
@@ -17,10 +22,11 @@ client c1 {
     txreq -url "/error" -hdr "X-Debug: 1"
     rxresp
     expect resp.status == 500
-    expect resp.http.X-Cacheable == "YES:500"
+    # max-age=0 in nocache_headers(): uncacheable through the zero-TTL rule.
+    expect resp.http.X-Cacheable == "NO:TTL0"
 
-    # Absorbs traffic spikes: the next request is served from cache.
     txreq -url "/error" -hdr "X-Debug: 1"
     rxresp
-    expect resp.http.X-Cache == "HIT"
+    expect resp.http.X-Cache == "MISS"
+    expect resp.body == "error-2"
 } -run

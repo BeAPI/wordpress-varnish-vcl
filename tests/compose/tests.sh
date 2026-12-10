@@ -69,7 +69,9 @@ check "page with Set-Cookie: second request is a MISS" "MISS" "$(hdr X-Cache)"
 
 get /error/ -H "X-Debug: 1"
 check "500: status passed through" "500" "$(status)"
-check "500 without Cache-Control: short TTL" "YES:500" "$(hdr X-Cacheable)"
+check "500 from wp_die(): not cached (max-age=0)" "NO:TTL0" "$(hdr X-Cacheable)"
+get /error/ -H "X-Debug: 1"
+check "500 from wp_die(): second request is a MISS" "MISS" "$(hdr X-Cache)"
 
 get /forbidden/ -H "X-Debug: 1"
 check "403: not cached" "NO:403" "$(hdr X-Cacheable)"
