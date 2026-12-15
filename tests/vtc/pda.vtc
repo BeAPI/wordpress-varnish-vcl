@@ -1,0 +1,43 @@
+varnishtest "Prevent Direct Access: _pda uploads reach WordPress with cookies and are never cached"
+
+# The plugin answers per visitor, from its cookies.
+server s1 {
+    rxreq
+    expect req.url == "/app/uploads/sites/2/_pda/2025/10/photo.jpg"
+    expect req.http.Cookie == "wp-pda=allowed"
+    txresp -body "protected"
+
+    # Another visitor must reach WordPress too, not the copy cached for the allowed one.
+    rxreq
+    expect req.url == "/app/uploads/sites/2/_pda/2025/10/photo.jpg"
+    expect req.http.Cookie == <undef>
+    txresp -status 403
+
+    # Single site, query string kept.
+    rxreq
+    expect req.url == "/app/uploads/_pda/2025/10/document.pdf?ver=1"
+    expect req.http.Cookie == "wp-pda=allowed"
+    txresp -body "protected pdf"
+} -start
+
+shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s1_addr} ${s1_port} disabled }
+
+varnish v1 -arg "-p vcl_path=${tmpdir}:${testdir}/../.." -vcl {
+    vcl 4.1;
+    include "default.vcl";
+} -start
+
+client c1 {
+    txreq -url "/app/uploads/sites/2/_pda/2025/10/photo.jpg" -hdr "Cookie: wp-pda=allowed" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.body == "protected"
+    expect resp.http.X-Cacheable == "NO:Protected"
+
+    txreq -url "/app/uploads/sites/2/_pda/2025/10/photo.jpg"
+    rxresp
+    expect resp.status == 403
+
+    txreq -url "/app/uploads/_pda/2025/10/document.pdf?ver=1" -hdr "Cookie: wp-pda=allowed"
+    rxresp
+    expect resp.body == "protected pdf"
+} -run

@@ -1,0 +1,67 @@
+varnishtest "Prevent Direct Access: _pda uploads never go through imgproxy, which reads files with no access check"
+
+server s1 {
+    rxreq
+    expect req.url == "/app/uploads/sites/2/_pda/2025/10/photo.jpg"
+    expect req.http.Cookie == "wp-pda=allowed"
+    txresp -body "protected"
+
+    # Processing options in front of a protected file.
+    rxreq
+    expect req.url == "/rs:fill:500:500/app/uploads/sites/2/_pda/2025/10/photo.jpg"
+    txresp -status 404
+
+    # imgproxy decodes and cleans the path before reading the file: paths that only reach _pda once
+    # decoded or cleaned stay with WordPress, which checks access on the decoded path.
+    rxreq
+    expect req.url == "/app/uploads/sites/2/%5Fpda/2025/10/photo.jpg"
+    txresp -status 403
+
+    rxreq
+    expect req.url == "/app/uploads/sites/2/2025/../_pda/2025/10/photo.jpg"
+    txresp -status 403
+
+    rxreq
+    expect req.url == "/app/uploads/sites/2//_pda/2025/10/photo.jpg"
+    txresp -status 403
+} -start
+
+server s2 {
+    # Non-ASCII file names (UTF-8, percent-encoded) still go to imgproxy.
+    rxreq
+    expect req.url == "/insecure/plain/local:///app/uploads/sites/2/2025/10/%C3%A9t%C3%A9.jpg"
+    txresp -body "utf-8"
+} -start
+
+shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s1_addr} ${s1_port} unsigned ${s2_addr} ${s2_port} }
+
+varnish v1 -arg "-p vcl_path=${tmpdir}:${testdir}/../.." -vcl {
+    vcl 4.1;
+    include "default.vcl";
+} -start
+
+client c1 {
+    txreq -url "/app/uploads/sites/2/_pda/2025/10/photo.jpg" -hdr "Cookie: wp-pda=allowed"
+    rxresp
+    expect resp.body == "protected"
+
+    txreq -url "/rs:fill:500:500/app/uploads/sites/2/_pda/2025/10/photo.jpg"
+    rxresp
+    expect resp.status == 404
+
+    txreq -url "/app/uploads/sites/2/%5Fpda/2025/10/photo.jpg"
+    rxresp
+    expect resp.status == 403
+
+    txreq -url "/app/uploads/sites/2/2025/../_pda/2025/10/photo.jpg"
+    rxresp
+    expect resp.status == 403
+
+    txreq -url "/app/uploads/sites/2//_pda/2025/10/photo.jpg"
+    rxresp
+    expect resp.status == 403
+
+    txreq -url "/app/uploads/sites/2/2025/10/%C3%A9t%C3%A9.jpg"
+    rxresp
+    expect resp.body == "utf-8"
+} -run

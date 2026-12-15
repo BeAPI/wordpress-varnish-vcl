@@ -145,6 +145,25 @@ check "wrong signature: refused by imgproxy" "403" "$(status)"
 get "$img" -H "Accept: image/webp,*/*" -o /dev/null
 check "plain upload url: served through imgproxy" "image/webp" "$(hdr Content-Type)"
 
+echo "== Prevent Direct Access"
+pda=/app/uploads/sites/2/_pda/2025/10/photo.png
+
+get "$pda" -H "Cookie: wp-pda=allowed" -H "Accept: image/webp,*/*" -H "X-Debug: 1" -o /dev/null
+check "protected file: allowed visitor gets it from WordPress" "image/png" "$(hdr Content-Type)"
+check "protected file: not cached" "NO:Protected" "$(hdr X-Cacheable)"
+get "$pda" -o /dev/null
+check "protected file: anonymous visitor refused, not served from cache" "403" "$(status)"
+
+# imgproxy reads files with no access check: none of these may reach it.
+get "/$(sign "/rs:fill:32:32/plain/local://$pda")/rs:fill:32:32$pda" -o /dev/null
+check "protected file, valid signature: sent to WordPress, not imgproxy" "404" "$(status)"
+get /app/uploads/sites/2/%5Fpda/2025/10/photo.png -o /dev/null
+check "protected file, percent-encoded path: refused" "403" "$(status)"
+get /app/uploads/sites/2/2025/../_pda/2025/10/photo.png --path-as-is -o /dev/null
+check "protected file, dot segments: refused" "403" "$(status)"
+get /app/uploads/sites/2//_pda/2025/10/photo.png -o /dev/null
+check "protected file, double slash: refused" "403" "$(status)"
+
 echo "== Purge"
 get / -X PURGE
 check "PURGE from outside purge_acl: refused" "405" "$(status)"

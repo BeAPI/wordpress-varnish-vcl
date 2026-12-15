@@ -9,6 +9,20 @@
 $path = parse_url( $_SERVER['REQUEST_URI'], PHP_URL_PATH ) ?: '/';
 $host = $_SERVER['HTTP_HOST'] ?? '';
 
+// Prevent Direct Access: Apache rewrites protected uploads (decoded, cleaned path) to WordPress,
+// which serves the file only to a visitor its cookie allows.
+$file = realpath( $_SERVER['DOCUMENT_ROOT'] . rawurldecode( $path ) );
+if ( false !== $file && str_contains( $file, '/_pda/' ) ) {
+	if ( 'allowed' !== ( $_COOKIE['wp-pda'] ?? '' ) ) {
+		http_response_code( 403 );
+		echo 'pda denied';
+		return true;
+	}
+	header( 'Content-Type: image/png' );
+	readfile( $file );
+	return true;
+}
+
 if ( '/' !== $path && is_file( $_SERVER['DOCUMENT_ROOT'] . $path ) ) {
 	return false;
 }
