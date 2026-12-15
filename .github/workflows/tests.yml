@@ -1,0 +1,28 @@
+name: tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.suite }} (varnish ${{ matrix.varnish }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        varnish: ["6.0", "7.6", "8.0", "9.0.4", "9.1.0"]
+        suite: [vtc, compose]
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/run.sh ${{ matrix.suite }}
+        env:
+          VARNISH_IMAGE: varnish:${{ matrix.varnish }}

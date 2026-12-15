@@ -1,0 +1,52 @@
+varnishtest "Pages: anonymous requests are cached, logged-in requests bypass the cache"
+
+# Exactly three backend fetches: "/" once (then HIT), "/account" twice (pass).
+server s1 {
+    rxreq
+    expect req.url == "/"
+    txresp -hdr "Cache-Control: max-age=300" -body "home"
+
+    rxreq
+    expect req.url == "/account"
+    txresp -hdr "Cache-Control: max-age=300" -body "private"
+
+    rxreq
+    expect req.url == "/account"
+    txresp -hdr "Cache-Control: max-age=300" -body "private"
+} -start
+
+shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s1_addr} ${s1_port} disabled }
+
+varnish v1 -arg "-p vcl_path=${tmpdir}:${testdir}/../.." -vcl {
+    vcl 4.1;
+    include "default.vcl";
+} -start
+
+client c1 {
+    txreq -url "/" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.status == 200
+    expect resp.http.X-Cache == "MISS"
+
+    # Tracking cookie is stripped, so the request still hits the cache.
+    txreq -url "/" -hdr "X-Debug: 1" -hdr "Cookie: _ga=GA1.2.3"
+    rxresp
+    expect resp.http.X-Cache == "HIT"
+    expect resp.body == "home"
+
+    # Backend-revealing headers are removed, debug headers hidden without X-Debug.
+    txreq -url "/"
+    rxresp
+    expect resp.http.Via == <undef>
+    expect resp.http.X-Varnish == <undef>
+    expect resp.http.X-Cache == <undef>
+    expect resp.http.x-url == <undef>
+
+    txreq -url "/account" -hdr "X-Debug: 1" -hdr "Cookie: wordpress_logged_in_abc=1"
+    rxresp
+    expect resp.http.X-Cacheable == "NO:Logged in/Got Sessions"
+
+    txreq -url "/account" -hdr "Cookie: wordpress_logged_in_abc=1"
+    rxresp
+    expect resp.body == "private"
+} -run

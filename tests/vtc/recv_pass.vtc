@@ -1,0 +1,75 @@
+varnishtest "vcl_recv: requests that must bypass the cache, and the test cookie that must not"
+
+# Each backend request below is expected exactly once: an extra fetch or a missing one fails the test.
+server s1 {
+    rxreq
+    expect req.method == "POST"
+    expect req.url == "/contact"
+    txresp -hdr "Cache-Control: max-age=300"
+
+    rxreq
+    expect req.url == "/wp-admin/"
+    txresp -hdr "Cache-Control: max-age=300"
+
+    rxreq
+    expect req.url == "/?preview=true"
+    txresp -hdr "Cache-Control: max-age=300"
+
+    rxreq
+    expect req.url == "/fragment"
+    txresp -hdr "Cache-Control: max-age=300"
+
+    rxreq
+    expect req.url == "/basket"
+    txresp -hdr "Cache-Control: max-age=300"
+
+    rxreq
+    expect req.url == "/protected"
+    txresp -hdr "Cache-Control: max-age=300"
+
+    rxreq
+    expect req.url == "/page"
+    txresp -hdr "Cache-Control: max-age=300" -body "page"
+} -start
+
+shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s1_addr} ${s1_port} disabled }
+
+varnish v1 -arg "-p vcl_path=${tmpdir}:${testdir}/../.." -vcl {
+    vcl 4.1;
+    include "default.vcl";
+} -start
+
+client c1 {
+    txreq -req POST -url "/contact" -hdr "X-Debug: 1" -body "a=1"
+    rxresp
+    expect resp.http.X-Cacheable == "NO:REQUEST-METHOD"
+
+    txreq -url "/wp-admin/" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cacheable == "NO:Logged in/Got Sessions"
+
+    txreq -url "/?preview=true" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cacheable == "NO:Logged in/Got Sessions"
+
+    txreq -url "/fragment" -hdr "X-Debug: 1" -hdr "X-Requested-With: XMLHttpRequest"
+    rxresp
+    expect resp.http.X-Cacheable == "NO:AJAX"
+
+    txreq -url "/basket" -hdr "X-Debug: 1" -hdr "Cookie: woocommerce_items_in_cart=1"
+    rxresp
+    expect resp.http.X-Cacheable == "NO:Logged in/Got Sessions"
+
+    txreq -url "/protected" -hdr "X-Debug: 1" -hdr "Authorization: Basic dGVzdDp0ZXN0"
+    rxresp
+    expect resp.http.X-Cacheable == "NO:Logged in/Got Sessions"
+
+    # wordpress_test_cookie is set for every visitor: it must not bypass the cache.
+    txreq -url "/page" -hdr "X-Debug: 1" -hdr "Cookie: wordpress_test_cookie=WP+Cookie+check"
+    rxresp
+    expect resp.http.X-Cache == "MISS"
+
+    txreq -url "/page" -hdr "X-Debug: 1" -hdr "Cookie: wordpress_test_cookie=WP+Cookie+check"
+    rxresp
+    expect resp.http.X-Cache == "HIT"
+} -run

@@ -1,0 +1,124 @@
+varnishtest "vcl_backend_response: what is cached and what is not"
+
+# Not covered here: files over 10 MB (the varnishtest client cannot read such a body).
+
+# Uncacheable URLs are requested twice and must reach the backend twice.
+server s1 {
+    rxreq
+    expect req.url == "/forced"
+    txresp -body "forced"
+
+    rxreq
+    expect req.url == "/private"
+    txresp -hdr "Cache-Control: private, max-age=300"
+    rxreq
+    expect req.url == "/private"
+    txresp -hdr "Cache-Control: private, max-age=300"
+
+    rxreq
+    expect req.url == "/cookie"
+    txresp -hdr "Set-Cookie: session=abc" -body "with-cookie"
+    rxreq
+    expect req.url == "/cookie"
+    txresp -body "no-cookie"
+
+    rxreq
+    expect req.url == "/redirect"
+    txresp -status 302 -hdr "Location: http://example.com:8080/target"
+    rxreq
+    expect req.url == "/redirect"
+    txresp -status 302 -hdr "Location: http://example.com:8080/target"
+
+    rxreq
+    expect req.url == "/permanent"
+    txresp -status 301 -hdr "Location: http://example.com:8080/target"
+
+    rxreq
+    expect req.url == "/forbidden"
+    txresp -status 403
+    rxreq
+    expect req.url == "/forbidden"
+    txresp -status 403
+
+    rxreq
+    expect req.url == "/missing"
+    txresp -status 404
+
+    rxreq
+    expect req.url == "/vary"
+    txresp -hdr "Cache-Control: max-age=300" -hdr "Vary: *"
+    rxreq
+    expect req.url == "/vary"
+    txresp -hdr "Cache-Control: max-age=300" -hdr "Vary: *"
+
+} -start
+
+shell { sh ${testdir}/../bin/gen-config.sh ${tmpdir} ${s1_addr} ${s1_port} disabled }
+
+varnish v1 -arg "-p vcl_path=${tmpdir}:${testdir}/../.." -vcl {
+    vcl 4.1;
+    include "default.vcl";
+} -start
+
+client c1 {
+    # No Cache-Control: forced 1h TTL.
+    txreq -url "/forced" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cacheable == "YES:Forced"
+    txreq -url "/forced" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cache == "HIT"
+
+    txreq -url "/private" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cacheable == "NO:Cache-Control=private,no-store"
+    txreq -url "/private"
+    rxresp
+
+    # A Set-Cookie response is not cached, and its cookie is not served to the next visitor.
+    txreq -url "/cookie" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cacheable == "NO:Got Cookies"
+    expect resp.http.Set-Cookie == "session=abc"
+    txreq -url "/cookie"
+    rxresp
+    expect resp.body == "no-cookie"
+    expect resp.http.Set-Cookie == <undef>
+
+    # Backend port is removed from redirects; 302 is never cached, 301 is.
+    txreq -url "/redirect" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.status == 302
+    expect resp.http.Location == "http://example.com/target"
+    expect resp.http.X-Cacheable == "NO:302"
+    txreq -url "/redirect"
+    rxresp
+
+    txreq -url "/permanent"
+    rxresp
+    expect resp.http.Location == "http://example.com/target"
+    txreq -url "/permanent" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cache == "HIT"
+
+    txreq -url "/forbidden" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.status == 403
+    expect resp.http.X-Cacheable == "NO:403"
+    txreq -url "/forbidden"
+    rxresp
+
+    txreq -url "/missing" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.status == 404
+    expect resp.http.X-Cacheable == "YES:404"
+    txreq -url "/missing" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cache == "HIT"
+
+    txreq -url "/vary" -hdr "X-Debug: 1"
+    rxresp
+    expect resp.http.X-Cacheable == "NO:Vary=*"
+    txreq -url "/vary"
+    rxresp
+} -run
