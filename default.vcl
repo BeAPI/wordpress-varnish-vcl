@@ -31,6 +31,19 @@ sub vcl_recv {
 
     call purge_recv;
 
+    # -- Prevent Direct Access: protected uploads are served by WordPress after a cookie-based access check --
+    # Must run before static_recv (strips cookies, caches without host) and override imgproxy (reads files
+    # straight from disk, with no access check). imgproxy decodes and cleans the path first, so upload paths
+    # with percent-encoded ASCII (%00-%7F, not UTF-8 names), "/./", "/../" or "//" are passed the same way.
+    if (
+        req.url ~ "/uploads/(sites/[0-9]+/)?_pda/" ||
+        req.url ~ "^[^?]*/uploads(/[^?]*)?(%[0-7]|/\.\.?/|//)"
+    ) {
+        set req.backend_hint = backends.backend();
+        set req.http.X-Cacheable = "NO:Protected";
+        return (pass);
+    }
+
     call static_recv;
 
     # -- Normalize Accept-Encoding to reduce cache fragmentation (br > gzip > none) --

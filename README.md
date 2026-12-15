@@ -14,6 +14,7 @@ Varnish Cache VCL configuration optimized for WordPress and WooCommerce. The mai
 - **Accept-Encoding normalization**: Reduces cache fragmentation (br > gzip > none)
 - **Backend health checks**: Automatic probe to detect backend failures
 - **imgproxy** (opt-in): Dedicated backend for WordPress upload images — URLs automatically rewritten to imgproxy format (supports processing params, unsigned or signed URLs)
+- **Protected uploads**: Files under `uploads/_pda/` (Prevent Direct Access plugin) always reach WordPress with cookies, uncached and never through imgproxy
 - **Security**: HTTPOXY mitigation, debug headers only exposed with `X-Debug` request header
 
 ## Requirements

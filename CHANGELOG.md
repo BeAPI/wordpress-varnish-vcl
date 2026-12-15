@@ -60,3 +60,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HTTPOXY mitigation (`unset req.http.proxy`)
 - Purge restricted to configured ACL
 - Debug headers (`X-Cacheable`) no longer exposed by default in production responses
+- **Prevent Direct Access**: Files under `uploads/_pda/` (or `uploads/sites/{id}/_pda/`) are always passed to WordPress with their cookies, never cached nor routed to imgproxy, so the plugin's access check cannot be bypassed; upload paths with percent-encoded ASCII, `/./`, `/../` or `//` are passed the same way, since imgproxy decodes and cleans paths before reading files
